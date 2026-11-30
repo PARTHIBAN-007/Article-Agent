@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-import contextlib
 import hashlib
-from datetime import IST, datetime
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+ist_time = datetime.now(ZoneInfo("Asia/Kolkata"))
 
 import trafilatura
 from pydantic import BaseModel
@@ -36,8 +38,19 @@ def parse_html(html: str, url : str, * ,fallback_published_at: datetime) -> Pars
     published_at = fallback_published_at
 
     if metadata and metadata.date:
-        with contextlib.suppress(ValueError):
-            published_at = datetime.fromisocalendar(metadata.date).replace(tzinfo = IST)
+        try:
+            date_text = metadata.date.strip()
+            if date_text.endswith(("Z", "z")):
+                date_text = f"{date_text[:-1]}+00:00"
+
+            parsed_published_at = datetime.fromisoformat(date_text)
+            if parsed_published_at.tzinfo is None:
+                parsed_published_at = parsed_published_at.replace(tzinfo=ist_time.tzinfo)
+            else:
+                parsed_published_at = parsed_published_at.astimezone(ist_time.tzinfo)
+            published_at = parsed_published_at
+        except (AttributeError, TypeError, ValueError):
+            pass
 
     return ParsedArticle(
         title = title,

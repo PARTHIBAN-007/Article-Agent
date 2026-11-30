@@ -1,19 +1,26 @@
 from functools import lru_cache
-from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
-from pydantic import Field
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file="./.env", extra="ignore")
     OLLAMA_BASE_URL: str 
-    OLLAMA_MODEL_NAME: str 
-    OLLAMA_EMBEDDING_MODEL_NAME: str
+    OLLAMA_MODEL_NAME: str = "bge-m3:latest"
+    OLLAMA_EMBEDDING_MODEL_NAME: str = "bge-m3:latest"
 
     user_agent: str = "article-agent/0.1 (welcome@articleagent.com)"
     request_timeout_s: float = 15.0
     max_article_bytes: int = 5_000_000
+
+    concurrency_per_publication: int = 3
+    ingest_runs_per_minute: int = 1
+    priority_manual_s: int = 1
+    priority_backfill_s: int = 10
+    embedding_batch_size: int = 10
+    embedding_dimensions: int = 1536
+    embedding_model: str = "bge-m3:latest"
+    EMBEDDING_PROVIDER: str = "ollama"
+
 
     OPENROUTER_BASE_URL: str 
     OPENROUTER_API_KEY: str 
@@ -23,10 +30,7 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str 
 
 
-from functools import lru_cache
-
-@lru_cache()
+@lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Get application settings."""
+    """Return a cached Settings instance."""
     return Settings()
-

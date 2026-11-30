@@ -48,6 +48,7 @@ class Article(Base):
         ForeignKey("publications.id", ondelete="CASCADE"),
         nullable=False,
     )
+    url: Mapped[str] = mapped_column(String, nullable=False)
     author: Mapped[str] = mapped_column(String(255), nullable=False)
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
@@ -79,6 +80,10 @@ class Passage(Base):
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[List[float]] = mapped_column(ARRAY(Float), nullable=False)
+    valid_from: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=ist_now, nullable=False
+    )
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     article: Mapped["Article"] = relationship(back_populates="passages")
 

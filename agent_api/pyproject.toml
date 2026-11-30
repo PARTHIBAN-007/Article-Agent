@@ -7,9 +7,12 @@ requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.1",
     "fastapi[standard]>=0.162.0",
+    "inngest>=0.5.20",
     "loguru>=0.8.0",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.1",
     "pydantic-settings>=2.16.2",
+    "pytest>=9.2.0",
     "sqlalchemy[asyncio]>=2.1.9",
+    "trafilatura[all]>=2.4.0",
 ]

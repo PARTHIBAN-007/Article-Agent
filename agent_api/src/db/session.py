@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from src.config import get_settings
@@ -9,7 +11,7 @@ _session_factory = None
 
 settings = get_settings()
 
-def init_engine():
+def init_engine() -> None:
     """
     Initializes the SQLAlchemy engine with the provided database URL.
     """
@@ -20,7 +22,7 @@ def init_engine():
     logger.info(f"Database engine initialized with URL: {db_url}")
 
 
-async def close_engine():
+async def close_engine() -> None:
     """
     Closes the SQLAlchemy engine.
     """
@@ -30,6 +32,7 @@ async def close_engine():
         _engine = None
 
 
+@asynccontextmanager
 async def get_session() -> AsyncIterator[AsyncSession]:
     """
     Provides a new SQLAlchemy session.

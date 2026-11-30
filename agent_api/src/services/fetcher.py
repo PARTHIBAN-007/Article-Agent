@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 import urllib.robotparser
-from dataclasses import dataclass
+from pydantic import BaseModel
 from urllib.parse import urlsplit
 
 import httpx
@@ -10,15 +10,15 @@ import httpx
 from src.config import get_settings
 
 ROBOTS_TTL_SECONDS = 3600
-_robots_cache =  {}
+_robots_cache: dict[str, urllib.robotparser.RobotFileParser] = {}
 
 settings = get_settings()
 
 class FetchError(Exception):
     """Disallowed by robots.txt or response exceeded max_article_bytes."""
 
-@dataclass
-class FetchedPage:
+
+class FetchedPage(BaseModel):
     url: str
     html: str
     status_code: int
@@ -67,7 +67,7 @@ async def fetch_article(url: str) -> FetchedPage:
 ):
         response.raise_for_status()
         final_url = str(response.url)
-        if final_url != url and not await is_allowed(final_url):
+        if final_url != url and not await _is_allowed(final_url):
             raise FetchError(f"robots.txt disallows redirected URL {final_url!r}")
 
         body = bytearray()
@@ -79,4 +79,6 @@ async def fetch_article(url: str) -> FetchedPage:
         status_code = response.status_code
 
     return FetchedPage(url = url , html = html , status_code = status_code)
+
+
         
