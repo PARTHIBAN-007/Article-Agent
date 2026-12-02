@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     priority_manual_s: int = 1
     priority_backfill_s: int = 10
     embedding_batch_size: int = 10
+    chunk_size: int = 1200
+    chunk_overlap_size: int = 150
+    rrf_k: int = 60
     embedding_dimensions: int = 1536
     embedding_model: str = "bge-m3:latest"
     EMBEDDING_PROVIDER: str = "ollama"

@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from src.db.session import get_session
-from src.retrieval.sparse import search
+from src.retrieval.hybrid import search
 
 
 router = APIRouter()

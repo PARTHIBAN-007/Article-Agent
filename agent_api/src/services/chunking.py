@@ -1,7 +1,10 @@
 from __future__ import annotations
+from loguru import logger
 
 
 def chunk_text(text: str, chunk_size: int, chunk_overlap: int) -> list[str]:
+    logger.info("Validating chunk parameters | chunk_size={} | chunk_overlap={}", chunk_size, chunk_overlap)
+
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
     if chunk_overlap < 0:

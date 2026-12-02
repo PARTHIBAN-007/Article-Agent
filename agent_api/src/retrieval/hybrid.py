@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import get_settings
-from src.db.queries import search_passags_dense,search_passages_bm25
+from src.db.queries import search_passags_dense, search_passages_bm25
 from src.services.embeddings import embed_text
 
 settings = get_settings()
@@ -29,69 +29,68 @@ class RetrievedCandidate:
     source: str = "bm25"
 
 
-def _candidate(item: dict[str,Any], rrf_score: float) -> RetrievedCandidate:
+def _candidate(item: dict[str, Any]) -> RetrievedCandidate:
     return RetrievedCandidate(
-        passage_id= str(item["passage_id"]),
-        text = str(item["text"]),
-        title= str(item["title"]),
-        author= item.get("author"),
-        url = str(item["url"]),
-        published_at= str(item["published_at"]),
-        rrf_score= rrf_score,
+        passage_id=str(item["passage_id"]),
+        text=str(item["text"]),
+        title=str(item["title"]),
+        author=item.get("author"),
+        url=str(item["url"]),
+        published_at=str(item["published_at"]),
+        rrf_score=0.0,
     )
 
-def compute_rrf(sparse_results: list[dict[str,Any]], dense_results: list[dict[str,Any]], k: int = 40) -> list[RetrievedCandidate]: 
-    candidates: dict[str,RetrievedCandidate] = []
 
-    for rank , item in enumerate(sparse_results,start = 1):
-        pid = str(item["passage_id"])
-        if pid in candidates:
-            continue
-        cand = _candidate(item, 1.0 / (k + rank))
-        cand.sparse_rank = rank
-        cand.sparse_rank = float(item.get("rank"),0.0)
-        cand.source = "bm25"
-        candidates[pid] = cand
+def compute_rrf(
+    sparse_results: list[dict[str, Any]],
+    dense_results: list[dict[str, Any]],
+    k: int = 60,
+) -> list[RetrievedCandidate]:
+    """Fuse ranked lists using standard RRF: score(d) = sum(1 / (k + rank))."""
+    candidates: dict[str, RetrievedCandidate] = {}
 
-    dense: set[str] = set()
-    for rank, item in enumerate(dense_results,start = 1):
-        pid = str(item["passage_id"])
-        if pid in dense:
-            continue
-        dense.add(pid)
-        if pid in candidates:
-            cand = candidates[pid]
-            cand.rrf_score += 1.0 / (k+rank)
-        else:
-            cand = _candidate(item, 1.0/ (k+rank))
-            candidates[pid] = cand
-        cand.dense_rank = rank
-        cand.dense_score = float(item.get("rank",0.0))
-        cand.source = "bm25+vector"
+    for rank, item in enumerate(sparse_results, start=1):
+        passage_id = str(item["passage_id"])
+        candidate = candidates.setdefault(passage_id, _candidate(item))
+        candidate.rrf_score += 1.0 / (k + rank)
+        candidate.sparse_rank = rank
+        candidate.sparse_score = float(item.get("rank", 0.0))
+        candidate.source = "bm25"
 
-    return sorted(candidates.values(), key = lambda c: (-c.rrf_score , c.passage_id))
+    for rank, item in enumerate(dense_results, start=1):
+        passage_id = str(item["passage_id"])
+        candidate = candidates.setdefault(passage_id, _candidate(item))
+        candidate.rrf_score += 1.0 / (k + rank)
+        candidate.dense_rank = rank
+        candidate.dense_score = float(item.get("rank", 0.0))
+        candidate.source = "bm25+vector" if candidate.sparse_rank is not None else "vector"
+
+    return sorted(
+        candidates.values(),
+        key=lambda candidate: (-candidate.rrf_score, candidate.passage_id),
+    )
+
 
 async def hybrid_search(
-        session: AsyncSession,
-        query: str,
-        limit: int = 5,
-        fetch_multiplier: int = 2,
-        k: int | None = None,
-) -> tuple[list[dict[str,Any]], list[dict[str,Any]]]:
-    rrf_k = k or settings.rrf_k
+    session: AsyncSession,
+    query: str,
+    limit: int = 5,
+    fetch_multiplier: int = 2,
+    k: int | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    rrf_k = k if k is not None else getattr(settings, "rrf_k", 60)
     candidate_fetch_limit = max(limit * fetch_multiplier, 10)
 
-    sparse_results = await search_passages_bm25(session, query, candidate_fetch_limit)
-    query_embeddings = embed_text(query)
-    (query_embedding, ) = query_embeddings["embeddings"]
-    dense_results = await search_passags_dense(session, query_embedding , candidate_fetch_limit)
+    query_embedding_result = await embed_text([query])
+    query_embedding = query_embedding_result["embeddings"][0]
 
-    fused = [
-        asdict(c)
-        for c in compute_rrf(sparse_results,dense_results, k = rrf_k)
-    ]
-    return fused[:limit] , fused
+    sparse_results = await search_passages_bm25(session, query, candidate_fetch_limit)
+    dense_results = await search_passags_dense(session, query_embedding, candidate_fetch_limit)
+
+    fused = [asdict(candidate) for candidate in compute_rrf(sparse_results, dense_results, k=rrf_k)]
+    return fused[:limit], fused
+
 
 async def search(session: AsyncSession, query: str, limit: int = 5) -> list[dict[str, Any]]:
-    top ,  _ = await hybrid_search(session,query,limit)
+    top, _ = await hybrid_search(session, query, limit)
     return top

@@ -82,6 +82,16 @@ async def get_publication_by_slug(
     stmt = select(Publication).where(Publication.slug.contains(normalized))
     return (await session.execute(stmt)).scalar_one_or_none()
 
+async def get_publication_by_feed_url(
+    session: AsyncSession,
+    feed_url: str,
+) -> Publication | None:
+    normalized = feed_url.strip()
+    if not normalized:
+        return None
+    stmt = select(Publication).where(Publication.feed_url == normalized)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
 async def get_existing_canonical_ids(session: AsyncSession, canonical_ids: list[str]) -> set[str]:
     stmt = select(Article.canonical_id).where(Article.canonical_id.in_(canonical_ids))
     return set((await session.execute(stmt)).scalars())
@@ -154,6 +164,7 @@ async def insert_passages(
             "chunk_index": p["chunk_index"],
             "text": p["text"],
             "embedding": p["embedding"],
+            "tsv": func.to_tsvector("english", str(p["text"])),
         }
         for p in passages
     ]
@@ -179,6 +190,7 @@ async def upsert_passages(
             "chunk_index": p["chunk_index"],
             "text": p["text"],
             "embedding": p["embedding"],
+            "tsv": func.to_tsvector("english", str(p["text"])),
         }
         for p in passages
     ]
@@ -188,6 +200,7 @@ async def upsert_passages(
         set_={
             "text": stmt.excluded.text,
             "embedding": stmt.excluded.embedding,
+            "tsv": stmt.excluded.tsv,
         },
     )
     await session.execute(stmt)
@@ -246,33 +259,43 @@ async def search_passages_bm25(
 async def search_passags_dense(
         session: AsyncSession , query_embedding: list[float], limit: int
 ) -> list[dict[str,object]]:
-    distance = Passage.embedding.cosine_distance(query_embedding)
     stmt = (
         select(
             Passage.id,
             Passage.text,
+            Passage.embedding,
             Article.title,
             Article.author,
             Article.url,
             Article.published_at,
-            distance.lable("distance"),
         )
         .join(Article, Article.id == Passage.article_id)
         .where(Passage.valid_to.is_(None), Passage.embedding.is_not(None))
-        .order_by(distance.asc())
-        .limit(limit)
+        .limit(max(limit * 10, 100))
     )
 
     rows = (await session.execute(stmt)).all()
-    return [
-        {
+
+    query_norm = sum(value * value for value in query_embedding) ** 0.5
+    ranked: list[dict[str, object]] = []
+    for row in rows:
+        embedding = list(row.embedding or [])
+        if len(embedding) != len(query_embedding):
+            continue
+        vector_norm = sum(value * value for value in embedding) ** 0.5
+        if query_norm == 0.0 or vector_norm == 0.0:
+            similarity = 0.0
+        else:
+            similarity = sum(a * b for a, b in zip(query_embedding, embedding)) / (query_norm * vector_norm)
+        ranked.append({
             "passage_id": str(row.id),
             "text": row.text,
             "title": row.title,
             "author": row.author,
             "url": row.url,
             "published_at": row.published_at.isoformat(),
-            "rank": 1.0 - float(row.distance)
-        }
-        for row in rows
-    ]
+            "rank": similarity,
+        })
+
+    ranked.sort(key=lambda item: -float(item["rank"]))
+    return ranked[:limit]

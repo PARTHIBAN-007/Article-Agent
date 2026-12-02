@@ -11,7 +11,7 @@ _session_factory = None
 
 settings = get_settings()
 
-def init_engine() -> None:
+async def init_engine() -> None:
     """
     Initializes the SQLAlchemy engine with the provided database URL.
     """

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import './App.css'
+import './theme.css'
 
 const API_BASE = 'http://localhost:8000'
 
@@ -52,7 +53,10 @@ function App() {
           feed_url: publicationForm.feedUrl,
         }),
       })
-      if (!response.ok) throw new Error('Could not add publication')
+      if (!response.ok) {
+        const body = await response.json().catch(() => null)
+        throw new Error(body?.detail || 'Could not add publication')
+      }
       await loadPublications()
       setPublicationForm({ name: '', slug: '', feedUrl: '' })
       setPublicationError('')
@@ -86,19 +90,11 @@ function App() {
     }
   }
 
-  const samplePrompts = [
-    'Summarize the latest ingested article',
-    'What topics are in the publication library?',
-    'Find articles about AI architecture',
-  ]
-
   return (
     <div className="app-shell">
       {sidebarOpen && <button className="sidebar-backdrop" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)} />}
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="brand-row">
-          <div className="brand-mark">A</div>
-          <span className="brand-name">Article Agent</span>
           <button className="icon-button sidebar-close" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)}><Icon name="close" /></button>
         </div>
 
@@ -117,28 +113,18 @@ function App() {
       <main className="chat-main">
         <header className="topbar">
           <button className="icon-button menu-button" aria-label="Open sidebar" onClick={() => setSidebarOpen(true)}><Icon name="menu" /></button>
-          <div className="topbar-title"><span>Article Agent</span><small>Ready</small></div>
           <button className="publications-button" onClick={() => setPublicationsOpen(true)}><Icon name="book" size={17} /> Publications</button>
         </header>
 
         <section className="conversation">
           {messages.length === 0 ? (
             <div className="welcome">
-              <div className="welcome-mark">A</div>
-              <p className="eyebrow">YOUR RESEARCH ASSISTANT</p>
-              <h1>What would you like to explore?</h1>
-              <p className="welcome-copy">Search across your article library and ask questions grounded in ingested publications.</p>
-              <div className="prompt-grid">
-                {samplePrompts.map((prompt) => (
-                  <button key={prompt} onClick={() => setQuestion(prompt)}>{prompt}<span>↗</span></button>
-                ))}
-              </div>
+              <span className="welcome-kicker">RESEARCH WORKSPACE</span>
             </div>
           ) : (
             <div className="messages">
               {messages.map((message, index) => (
                 <div key={index} className={`message-row ${message.role}`}>
-                  {message.role === 'assistant' && <div className="assistant-avatar">A</div>}
                   <div className="message-content">
                     <div className="message-bubble">{message.content}</div>
                     {message.sources?.length > 0 && (
@@ -152,7 +138,7 @@ function App() {
                   </div>
                 </div>
               ))}
-              {loading && <div className="message-row assistant"><div className="assistant-avatar">A</div><div className="typing"><i /><i /><i /></div></div>}
+              {loading && <div className="message-row assistant"><div className="typing"><i /><i /><i /></div></div>}
               <div ref={messagesEndRef} />
             </div>
           )}
@@ -161,8 +147,8 @@ function App() {
         <div className="composer-wrap">
           <form className="composer" onSubmit={sendMessage}>
             <textarea
-              aria-label="Message Article Agent"
-              placeholder="Ask about your articles..."
+              aria-label="Message"
+              placeholder="Ask a question about your articles…"
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
               onKeyDown={(event) => {
@@ -172,7 +158,6 @@ function App() {
             />
             <button className="send-button" type="submit" aria-label="Send message" disabled={!question.trim() || loading}><Icon name="send" size={18} /></button>
           </form>
-          <p className="disclaimer">Article Agent can make mistakes. Check important sources.</p>
         </div>
       </main>
 
@@ -187,9 +172,9 @@ function App() {
 
             <form className="publication-form" onSubmit={addPublication}>
               <h3>Add a publication</h3>
-              <label>Name<input required value={publicationForm.name} onChange={(e) => setPublicationForm({ ...publicationForm, name: e.target.value })} placeholder="Example Journal" /></label>
-              <label>Slug<input required value={publicationForm.slug} onChange={(e) => setPublicationForm({ ...publicationForm, slug: e.target.value })} placeholder="example-journal" /></label>
-              <label>Feed URL<input type="url" value={publicationForm.feedUrl} onChange={(e) => setPublicationForm({ ...publicationForm, feedUrl: e.target.value })} placeholder="https://example.com/feed.xml" /></label>
+              <label>Name<input required value={publicationForm.name} onChange={(e) => setPublicationForm({ ...publicationForm, name: e.target.value })} /></label>
+              <label>Slug<input required value={publicationForm.slug} onChange={(e) => setPublicationForm({ ...publicationForm, slug: e.target.value })} /></label>
+              <label>Feed URL<input type="url" value={publicationForm.feedUrl} onChange={(e) => setPublicationForm({ ...publicationForm, feedUrl: e.target.value })} /></label>
               <button className="add-button" type="submit"><Icon name="plus" size={17} /> Add publication</button>
             </form>
 

@@ -3,12 +3,25 @@ from fastapi.middleware.cors import CORSMiddleware
 
 
 from src.api import chat, publications
+import inngest.fast_api
 from src.db.session import init_engine, close_engine
+import asyncio
+import sys
 
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 async def lifespan(app: FastAPI):
-    init_engine()
+    await init_engine()
     yield
     await close_engine()
+
+from src.inngest import inngest_client
+from src.ingestion.ingest import ingest_article
+from src.ingestion.backfill import insert_publication
+import inngest
+
+functions = [ingest_article, insert_publication]
+
 
 app = FastAPI(
     title = "Article Agent API",
@@ -16,6 +29,9 @@ app = FastAPI(
     version = "1.0.0",
     lifespan = lifespan
 )
+inngest.fast_api.serve(app, functions=functions, client=inngest_client)
+
+
 
 app.add_middleware(
     CORSMiddleware,

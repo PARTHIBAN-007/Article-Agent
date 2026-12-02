@@ -5,8 +5,8 @@ from datetime import datetime
 from typing import List
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ARRAY, DateTime, Float, ForeignKey, Integer, String, Text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -49,9 +49,10 @@ class Article(Base):
         nullable=False,
     )
     url: Mapped[str] = mapped_column(String, nullable=False)
-    author: Mapped[str] = mapped_column(String(255), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    author: Mapped[str | None] = mapped_column(String(255), nullable=True)
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
     content_hash: Mapped[str] = mapped_column(String, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=ist_now)
     updated_at: Mapped[datetime] = mapped_column(
@@ -80,9 +81,8 @@ class Passage(Base):
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[List[float]] = mapped_column(ARRAY(Float), nullable=False)
-    valid_from: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=ist_now, nullable=False
-    )
+    tsv: Mapped[str | None] = mapped_column(TSVECTOR, nullable=True)
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=ist_now)
     valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     article: Mapped["Article"] = relationship(back_populates="passages")
