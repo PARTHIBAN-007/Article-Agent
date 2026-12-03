@@ -11,14 +11,14 @@ _session_factory = None
 
 settings = get_settings()
 
-async def init_engine() -> None:
+def init_engine() -> None:
     """
     Initializes the SQLAlchemy engine with the provided database URL.
     """
     db_url = settings.POSTGRES_HOST
     global _engine, _session_factory
     _engine = create_async_engine(db_url, echo=True)
-    _session_factory = async_sessionmaker(bind=_engine)
+    _session_factory = async_sessionmaker(bind=_engine, expire_on_commit=False)
     logger.info(f"Database engine initialized with URL: {db_url}")
 
 

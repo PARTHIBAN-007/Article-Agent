@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import get_settings
@@ -81,11 +82,14 @@ async def hybrid_search(
     rrf_k = k if k is not None else getattr(settings, "rrf_k", 60)
     candidate_fetch_limit = max(limit * fetch_multiplier, 10)
 
-    query_embedding_result = await embed_text([query])
-    query_embedding = query_embedding_result["embeddings"][0]
-
     sparse_results = await search_passages_bm25(session, query, candidate_fetch_limit)
-    dense_results = await search_passags_dense(session, query_embedding, candidate_fetch_limit)
+    dense_results: list[dict[str, Any]] = []
+    try:
+        query_embedding_result = await embed_text([query])
+        query_embedding = query_embedding_result["embeddings"][0]
+        dense_results = await search_passags_dense(session, query_embedding, candidate_fetch_limit)
+    except Exception as exc:
+        logger.warning("Dense retrieval unavailable; falling back to BM25 only: {}", exc)
 
     fused = [asdict(candidate) for candidate in compute_rrf(sparse_results, dense_results, k=rrf_k)]
     return fused[:limit], fused

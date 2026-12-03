@@ -1,5 +1,11 @@
+import sys
+
+import uvicorn
+
+
 def main():
-    print("Hello from agent-api!")
+    loop = "asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto"
+    uvicorn.run("src.main:app", host="127.0.0.1", port=8000, loop=loop)
 
 
 if __name__ == "__main__":

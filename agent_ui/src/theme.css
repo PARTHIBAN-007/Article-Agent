@@ -139,16 +139,68 @@ button { cursor: pointer; }
 .message-row.user { justify-content: flex-end; }
 .message-content { max-width: 78%; }
 .message-bubble {
-  white-space: pre-wrap;
   line-height: 1.65;
   border-radius: 14px;
   padding: 12px 15px;
   font-size: 14px;
 }
-.message-row.user .message-bubble { background: var(--ink); color: #fff; border-bottom-right-radius: 4px; }
+.message-row.user .message-bubble { background: var(--ink); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap; }
 .message-row.assistant .message-bubble { background: var(--surface); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown p { margin: 0 0 10px; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 {
+  margin: 14px 0 8px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+.markdown h1 { font-size: 18px; }
+.markdown h2 { font-size: 16px; }
+.markdown h3 { font-size: 15px; }
+.markdown h4, .markdown h5, .markdown h6 { font-size: 14px; }
+.markdown ul, .markdown ol { margin: 6px 0 10px; padding-left: 20px; }
+.markdown li { margin: 4px 0; }
+.markdown a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; font-weight: 500; }
+.markdown a:hover { color: var(--accent-hover); }
+.markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  background: #f3f4f6;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+.markdown pre.md-pre {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: #17181a;
+  color: #f4f4f5;
+  overflow-x: auto;
+}
+.markdown pre.md-pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: 12.5px;
+}
+.markdown blockquote {
+  margin: 10px 0;
+  padding: 4px 0 4px 12px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+.markdown hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.markdown .md-table-wrap { overflow-x: auto; margin: 10px 0; }
+.markdown table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.markdown th, .markdown td {
+  border: 1px solid var(--line);
+  padding: 7px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+.markdown th { background: #f8f8f7; font-weight: 700; }
 .sources { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
-.sources span { width: 100%; font-size: 10px; color: var(--line); text-transform: uppercase; letter-spacing: .12em; }
+.sources span { width: 100%; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .12em; }
 .sources a { color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; font-size: 11px; text-decoration: none; }
 .sources a:hover { border-color: #bfc2c7; }
 
@@ -220,7 +272,7 @@ button { cursor: pointer; }
 .publication-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--ink); color: #fff; font-size: 12px; font-weight: 800; }
 .publication-card strong, .publication-card span { display: block; }
 .publication-card strong { font-size: 12px; }
-.publication-card span { max-width: 290px; overflow: hidden; text-overflow: ellipsis; color: var(--line); font-size: 10px; margin-top: 3px; }
+.publication-card span { max-width: 290px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 10px; margin-top: 3px; }
 .empty-publications { border: 1px dashed #d5d7da; border-radius: 10px; color: var(--muted); padding: 24px; text-align: center; font-size: 12px; }
 
 .sidebar-backdrop { display: none; }

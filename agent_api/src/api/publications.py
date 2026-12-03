@@ -1,9 +1,7 @@
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel, Field
 
-from src.db.models import Publication
 from src.db.session import get_session
-from src.db.queries import get_publication_by_feed_url, get_publication_by_slug
+from src.db.queries import list_publications
 from src.inngest import inngest_client, PUBLICATION_ADDED, PublicationAdded
 import inngest
 
@@ -12,9 +10,9 @@ router = APIRouter()
 
 
 @router.get("", response_model=list[dict])
-async def list_publications() -> list[dict]:
+async def list_publications_endpoint() -> list[dict]:
     async with get_session() as session:
-        publications = await session.execute(Publication.__table__.select())
+        publications = await list_publications(session)
         return [
             {
                 "id": str(row.id),
@@ -26,24 +24,17 @@ async def list_publications() -> list[dict]:
         ]
 
 
-@router.post("", response_model=list[str])
+@router.post("", response_model=dict)
 async def add_publication(payload: PublicationAdded):
-    if not payload.feed_url.strip():
+    feed_url = payload.feed_url.strip()
+    if not feed_url:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="feed_url must not be empty")
-
-    async with get_session() as session:
-        existing = await get_publication_by_feed_url(session, payload.feed_url.strip())
-        if existing is not None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A publication with this feed_url already exists")
-
-        if payload.slug:
-            existing = await get_publication_by_slug(session, payload.slug)
-            if existing is not None:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A publication with this slug already exists")
 
     event = inngest.Event(
         name=PUBLICATION_ADDED,
-        data=payload.model_dump(mode="json"),
+        data=payload.model_copy(update={"feed_url": feed_url}).model_dump(mode="json"),
     )
-    return await inngest_client.send(event)
+    event_ids = await inngest_client.send(event)
+    event_id = event_ids[0] if event_ids else None
+    return {"id": event_id, "status": "started"}
 

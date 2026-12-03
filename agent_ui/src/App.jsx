@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Markdown } from './Markdown'
 import './App.css'
 import './theme.css'
 
@@ -23,6 +24,7 @@ function App() {
   const [publicationError, setPublicationError] = useState('')
   const [publicationForm, setPublicationForm] = useState({ name: '', slug: '', feedUrl: '' })
   const [messages, setMessages] = useState([])
+  const [sessionId, setSessionId] = useState(null)
   const [question, setQuestion] = useState('')
   const [loading, setLoading] = useState(false)
   const messagesEndRef = useRef(null)
@@ -78,13 +80,69 @@ function App() {
       const response = await fetch(`${API_BASE}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message: text, session_id: sessionId }),
       })
-      if (!response.ok) throw new Error('Chat request failed')
-      const data = await response.json()
-      setMessages((current) => [...current, { role: 'assistant', content: data.answer, sources: data.sources || [] }])
+      if (!response.ok) {
+        const body = await response.json().catch(() => null)
+        throw new Error(body?.detail || 'Chat request failed')
+      }
+
+      setMessages((current) => [...current, { role: 'assistant', content: '', sources: [] }])
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+
+      const processFrame = (frame) => {
+        const lines = frame.split('\n').filter((line) => line.startsWith('data:'))
+        for (const line of lines) {
+          const payload = line.slice(5).trim()
+          if (!payload) continue
+          const data = JSON.parse(payload)
+
+          if (data.type === 'session') setSessionId(data.session_id)
+          if (data.type === 'sources') {
+            setMessages((current) => {
+              const updated = [...current]
+              updated[updated.length - 1] = { ...updated[updated.length - 1], sources: data.sources }
+              return updated
+            })
+          }
+          if (data.type === 'token' || data.type === 'error') {
+            setMessages((current) => {
+              const updated = [...current]
+              const last = updated[updated.length - 1]
+              updated[updated.length - 1] = { ...last, content: last.content + (data.content || '') }
+              return updated
+            })
+          }
+        }
+      }
+
+      while (true) {
+        const { done, value } = await reader.read()
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done }).replace(/\r\n/g, '\n')
+        const frames = buffer.split('\n\n')
+        buffer = frames.pop() || ''
+
+        for (const frame of frames) {
+          processFrame(frame)
+        }
+        if (done) {
+          if (buffer.trim()) processFrame(buffer)
+          break
+        }
+      }
     } catch (error) {
-      setMessages((current) => [...current, { role: 'assistant', content: `I couldn’t reach the assistant service. ${error.message}.` }])
+      setMessages((current) => {
+        const errorText = `I couldn’t reach the assistant service. ${error.message}.`
+        const last = current[current.length - 1]
+        if (last?.role === 'assistant' && !last.content) {
+          const updated = [...current]
+          updated[updated.length - 1] = { ...last, content: errorText }
+          return updated
+        }
+        return [...current, { role: 'assistant', content: errorText }]
+      })
     } finally {
       setLoading(false)
     }
@@ -98,7 +156,7 @@ function App() {
           <button className="icon-button sidebar-close" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)}><Icon name="close" /></button>
         </div>
 
-        <button className="new-chat" onClick={() => setMessages([])}>
+        <button className="new-chat" onClick={() => { setMessages([]); setSessionId(null) }}>
           <Icon name="plus" size={18} />
           <span>New chat</span>
         </button>
@@ -126,7 +184,11 @@ function App() {
               {messages.map((message, index) => (
                 <div key={index} className={`message-row ${message.role}`}>
                   <div className="message-content">
-                    <div className="message-bubble">{message.content}</div>
+                    {(message.content || message.role !== 'assistant' || !loading) && (
+                      <div className="message-bubble">
+                        {message.role === 'assistant' ? <Markdown content={message.content} /> : message.content}
+                      </div>
+                    )}
                     {message.sources?.length > 0 && (
                       <div className="sources">
                         <span>Sources</span>
@@ -174,7 +236,7 @@ function App() {
               <h3>Add a publication</h3>
               <label>Name<input required value={publicationForm.name} onChange={(e) => setPublicationForm({ ...publicationForm, name: e.target.value })} /></label>
               <label>Slug<input required value={publicationForm.slug} onChange={(e) => setPublicationForm({ ...publicationForm, slug: e.target.value })} /></label>
-              <label>Feed URL<input type="url" value={publicationForm.feedUrl} onChange={(e) => setPublicationForm({ ...publicationForm, feedUrl: e.target.value })} /></label>
+              <label>Feed URL<input required type="url" value={publicationForm.feedUrl} onChange={(e) => setPublicationForm({ ...publicationForm, feedUrl: e.target.value })} /></label>
               <button className="add-button" type="submit"><Icon name="plus" size={17} /> Add publication</button>
             </form>
 

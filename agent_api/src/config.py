@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     OPENROUTER_API_KEY: str 
     OPENROUTER_MODEL_NAME: str 
     OPENROUTER_EMBEDDING_MODEL_NAME: str 
+    OPENROUTER_MAX_TOKENS: int = 512
+    OPENROUTER_FALLBACK_MODELS: list[str] = [
+        "nvidia/nemotron-3.5-lightning:free",
+        "baidu/ernie-5.5-flash-preview:free",
+        "google/gemma-4-26b-a4b-it:free",
+    ]
 
     POSTGRES_HOST: str 
 
