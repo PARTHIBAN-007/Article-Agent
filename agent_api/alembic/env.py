@@ -15,7 +15,7 @@ if config.config_file_name is not None:
 
 # Inject our database URL from settings
 settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.POSTGRES_HOST)
+config.set_main_option("sqlalchemy.url", settings.postgres_host)
 
 
 

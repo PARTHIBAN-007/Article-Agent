@@ -16,38 +16,36 @@ function renderInline(text, keyPrefix = 'in') {
   let idx = 0
 
   while ((match = tokenRe.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index))
-    }
-
+    if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index))
     const token = match[0]
     const key = `${keyPrefix}-${idx++}`
 
     if (token.startsWith('`') && token.endsWith('`')) {
-      nodes.push(<code key={key}>{token.slice(1, -1)}</code>)
+      nodes.push(
+        <code key={key} className="font-mono text-[0.78rem] bg-soft border border-line px-1.5 py-0.5 rounded">
+          {token.slice(1, -1)}
+        </code>
+      )
     } else if (token.startsWith('[')) {
       const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)
-      if (linkMatch) {
-        const [, label, rawUrl] = linkMatch
-        const safeUrl = sanitizeUrl(rawUrl)
-        if (safeUrl) {
-          nodes.push(
-            <a key={key} href={safeUrl} target="_blank" rel="noreferrer">
-              {renderInline(label, `${key}-l`)}
-            </a>
-          )
-        } else {
-          nodes.push(label)
-        }
+      const safeUrl = linkMatch ? sanitizeUrl(linkMatch[2]) : null
+      if (linkMatch && safeUrl) {
+        nodes.push(
+          <a
+            key={key}
+            href={safeUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="bg-highlight border-b border-line-strong px-1 rounded font-medium text-ink hover:bg-accent"
+          >
+            {renderInline(linkMatch[1], `${key}-l`)}
+          </a>
+        )
       } else {
-        nodes.push(token)
+        nodes.push(linkMatch ? linkMatch[1] : token)
       }
     } else if (token.startsWith('***') && token.endsWith('***')) {
-      nodes.push(
-        <strong key={key}>
-          <em>{renderInline(token.slice(3, -3), `${key}-bi`)}</em>
-        </strong>
-      )
+      nodes.push(<strong key={key}><em>{renderInline(token.slice(3, -3), `${key}-bi`)}</em></strong>)
     } else if ((token.startsWith('**') && token.endsWith('**')) || (token.startsWith('__') && token.endsWith('__'))) {
       nodes.push(<strong key={key}>{renderInline(token.slice(2, -2), `${key}-b`)}</strong>)
     } else if ((token.startsWith('*') && token.endsWith('*')) || (token.startsWith('_') && token.endsWith('_'))) {
@@ -55,14 +53,10 @@ function renderInline(text, keyPrefix = 'in') {
     } else {
       nodes.push(token)
     }
-
     lastIndex = match.index + token.length
   }
 
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex))
-  }
-
+  if (lastIndex < text.length) nodes.push(text.slice(lastIndex))
   return nodes
 }
 
@@ -90,6 +84,12 @@ function isBlockStart(line, nextLine = '') {
   )
 }
 
+const HEADING_CLS = {
+  1: 'mt-4 mb-2 text-lg font-semibold tracking-tight',
+  2: 'mt-3.5 mb-1.5 text-base font-semibold tracking-tight',
+  3: 'mt-3 mb-1.5 text-[15px] font-semibold',
+}
+
 export function Markdown({ content }) {
   if (!content) return null
   const lines = content.replace(/\r\n/g, '\n').split('\n')
@@ -99,7 +99,6 @@ export function Markdown({ content }) {
 
   while (i < lines.length) {
     const line = lines[i]
-
     if (!line.trim()) {
       i += 1
       continue
@@ -114,11 +113,9 @@ export function Markdown({ content }) {
         codeLines.push(lines[i])
         i += 1
       }
-      if (i < lines.length && /^```\s*$/.test(lines[i].trim())) {
-        i += 1
-      }
+      if (i < lines.length && /^```\s*$/.test(lines[i].trim())) i += 1
       blocks.push(
-        <pre key={`b-${blockKey++}`} className="md-pre">
+        <pre key={`b-${blockKey++}`} className="my-2.5 p-3 rounded-lg bg-soft border border-line font-mono text-xs overflow-x-auto">
           <code className={lang ? `language-${lang}` : undefined}>{codeLines.join('\n')}</code>
         </pre>
       )
@@ -127,15 +124,19 @@ export function Markdown({ content }) {
 
     const headingMatch = /^(#{1,6})\s+(.+)$/.exec(line)
     if (headingMatch) {
-      const level = headingMatch[1].length
-      const Tag = `h${Math.min(level, 6)}`
-      blocks.push(<Tag key={`b-${blockKey++}`}>{renderInline(headingMatch[2], `h-${blockKey}`)}</Tag>)
+      const level = Math.min(headingMatch[1].length, 6)
+      const Tag = `h${level}`
+      blocks.push(
+        <Tag key={`b-${blockKey++}`} className={HEADING_CLS[level] || 'mt-3 mb-1 text-sm font-semibold'}>
+          {renderInline(headingMatch[2], `h-${blockKey}`)}
+        </Tag>
+      )
       i += 1
       continue
     }
 
     if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
-      blocks.push(<hr key={`b-${blockKey++}`} />)
+      blocks.push(<hr key={`b-${blockKey++}`} className="my-3 border-0 border-t border-line" />)
       i += 1
       continue
     }
@@ -147,7 +148,7 @@ export function Markdown({ content }) {
         i += 1
       }
       blocks.push(
-        <blockquote key={`b-${blockKey++}`}>
+        <blockquote key={`b-${blockKey++}`} className="my-2.5 pl-3 border-l-2 border-line-strong text-muted">
           <Markdown content={quoteLines.join('\n')} />
         </blockquote>
       )
@@ -164,12 +165,14 @@ export function Markdown({ content }) {
       }
       const tableKey = `b-${blockKey++}`
       blocks.push(
-        <div key={tableKey} className="md-table-wrap">
-          <table>
+        <div key={tableKey} className="overflow-x-auto my-2.5">
+          <table className="w-full border-collapse text-[13px]">
             <thead>
               <tr>
                 {headers.map((cell, cIdx) => (
-                  <th key={cIdx}>{renderInline(cell, `${tableKey}-th-${cIdx}`)}</th>
+                  <th key={cIdx} className="border border-line bg-soft px-2.5 py-1.5 text-left font-semibold">
+                    {renderInline(cell, `${tableKey}-th-${cIdx}`)}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -178,7 +181,9 @@ export function Markdown({ content }) {
                 {rows.map((row, rIdx) => (
                   <tr key={rIdx}>
                     {headers.map((_, cIdx) => (
-                      <td key={cIdx}>{renderInline(row[cIdx] || '', `${tableKey}-td-${rIdx}-${cIdx}`)}</td>
+                      <td key={cIdx} className="border border-line px-2.5 py-1.5 align-top">
+                        {renderInline(row[cIdx] || '', `${tableKey}-td-${rIdx}-${cIdx}`)}
+                      </td>
                     ))}
                   </tr>
                 ))}
@@ -197,7 +202,6 @@ export function Markdown({ content }) {
       const ListTag = ordered ? 'ol' : 'ul'
       const itemPattern = ordered ? /^(\s*)\d+\.\s+(.+)$/ : /^(\s*)[-*+]\s+(.+)$/
       const items = []
-
       while (i < lines.length) {
         const currentMatch = itemPattern.exec(lines[i])
         if (!currentMatch) break
@@ -216,9 +220,8 @@ export function Markdown({ content }) {
         }
         items.push(itemLines.join(' '))
       }
-
       blocks.push(
-        <ListTag key={`b-${blockKey++}`}>
+        <ListTag key={`b-${blockKey++}`} className={`my-2 pl-5 space-y-1 ${ordered ? 'list-decimal' : 'list-disc'}`}>
           {items.map((itemText, itemIdx) => (
             <li key={itemIdx}>{renderInline(itemText, `li-${blockKey}-${itemIdx}`)}</li>
           ))}
@@ -233,7 +236,7 @@ export function Markdown({ content }) {
       i += 1
     }
     blocks.push(
-      <p key={`b-${blockKey++}`}>
+      <p key={`b-${blockKey++}`} className="mb-2.5 last:mb-0">
         {paraLines.map((pLine, pIdx) => (
           <React.Fragment key={pIdx}>
             {pIdx > 0 && <br />}
@@ -244,5 +247,5 @@ export function Markdown({ content }) {
     )
   }
 
-  return <div className="markdown">{blocks}</div>
+  return <div className="space-y-1">{blocks}</div>
 }

@@ -27,6 +27,7 @@ class PublicationAdded(BaseModel):
     feed_url: str
     name: str | None = None
     slug: str | list[str] | None = None
+    user_id: UUID | None = None
 
 
 class ArticleDiscovered(BaseModel):
@@ -34,6 +35,7 @@ class ArticleDiscovered(BaseModel):
 
     canonical_id: str
     publication_id: UUID
+    user_id: UUID
     url: str
     title: str
     published_at: datetime

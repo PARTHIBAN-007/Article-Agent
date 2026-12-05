@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict, dataclass
+import time
 from typing import Any
+import uuid
 
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import get_settings
-from src.db.queries import search_passags_dense, search_passages_bm25
+from src.db.queries import search_passages_bm25, search_passages_dense
+from src.observability import observe_span
 from src.services.embeddings import embed_text
 
 settings = get_settings()
@@ -78,23 +81,62 @@ async def hybrid_search(
     limit: int = 5,
     fetch_multiplier: int = 2,
     k: int | None = None,
+    user_id: uuid.UUID | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     rrf_k = k if k is not None else getattr(settings, "rrf_k", 60)
     candidate_fetch_limit = max(limit * fetch_multiplier, 10)
 
-    sparse_results = await search_passages_bm25(session, query, candidate_fetch_limit)
-    dense_results: list[dict[str, Any]] = []
-    try:
-        query_embedding_result = await embed_text([query])
-        query_embedding = query_embedding_result["embeddings"][0]
-        dense_results = await search_passags_dense(session, query_embedding, candidate_fetch_limit)
-    except Exception as exc:
-        logger.warning("Dense retrieval unavailable; falling back to BM25 only: {}", exc)
+    with observe_span(
+        "hybrid-search",
+        as_type="retriever",
+        input={"query": query, "limit": limit, "rrf_k": rrf_k},
+    ) as retriever_obs:
+        started = time.perf_counter()
+        with observe_span("bm25-search", as_type="retriever", input={"query": query, "limit": candidate_fetch_limit}) as bm25_obs:
+            sparse_results = await search_passages_bm25(session, query, candidate_fetch_limit, user_id=user_id)
+            bm25_obs.update(output={"hit_count": len(sparse_results)})
 
-    fused = [asdict(candidate) for candidate in compute_rrf(sparse_results, dense_results, k=rrf_k)]
-    return fused[:limit], fused
+        dense_results: list[dict[str, Any]] = []
+        try:
+            query_embedding_result = await embed_text([query])
+            query_embedding = query_embedding_result["embeddings"][0]
+            with observe_span("dense-search", as_type="retriever", input={"limit": candidate_fetch_limit}) as dense_obs:
+                dense_results = await search_passages_dense(session, query_embedding, candidate_fetch_limit, user_id=user_id)
+                dense_obs.update(output={"hit_count": len(dense_results)})
+        except Exception as exc:
+            logger.warning("Dense retrieval unavailable; falling back to BM25 only: {}", exc)
+
+        fused = [asdict(candidate) for candidate in compute_rrf(sparse_results, dense_results, k=rrf_k)]
+        top = fused[:limit]
+        duration_ms = round((time.perf_counter() - started) * 1000, 2)
+        logger.info(
+            "Hybrid search | query={!r} | sparse_hits={} | dense_hits={} | returned={} | duration_ms={}",
+            query,
+            len(sparse_results),
+            len(dense_results),
+            len(top),
+            duration_ms,
+        )
+        retriever_obs.update(
+            output={
+                "sparse_hits": len(sparse_results),
+                "dense_hits": len(dense_results),
+                "returned_hits": len(top),
+                "top_passages": [
+                    {"passage_id": item["passage_id"], "title": item["title"], "rrf_score": item["rrf_score"]}
+                    for item in top
+                ],
+            }
+        )
+        return top, fused
 
 
-async def search(session: AsyncSession, query: str, limit: int = 5) -> list[dict[str, Any]]:
-    top, _ = await hybrid_search(session, query, limit)
+async def search(
+    session: AsyncSession,
+    query: str,
+    limit: int = 5,
+    *,
+    user_id: uuid.UUID | None = None,
+) -> list[dict[str, Any]]:
+    top, _ = await hybrid_search(session, query, limit, user_id=user_id)
     return top

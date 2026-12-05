@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 ist_time = datetime.now(ZoneInfo("Asia/Kolkata"))
 
 import trafilatura
+from loguru import logger
 from pydantic import BaseModel
 
 class ParsedArticle(BaseModel):
@@ -24,12 +25,14 @@ def parse_html(html: str, url : str, * ,fallback_published_at: datetime) -> Pars
     text = trafilatura.extract(
         html,
         url = url,
+        output_format = "markdown",
         include_comments = False,
         include_tables = False,
         favor_precision = True
     )
 
     if not text:
+        logger.warning("HTML extraction returned empty content | url={}", url)
         raise ValueError(f"trafilatura could not extract any content from {url!r}")
 
     metadata = trafilatura.extract_metadata(html, default_url = url)

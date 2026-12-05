@@ -4,7 +4,7 @@ import re
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +13,9 @@ from src.db.models import (
     ChatMessage,
     ChatSession,
     Publication,
-    Passage
+    Passage,
+    User,
+    ist_now,
 )
 
 def _normalize_publication_slug(slug: str | list[str]) -> list[str]:
@@ -28,6 +30,7 @@ def _normalize_publication_slug(slug: str | list[str]) -> list[str]:
 async def insert_publication(
     session: AsyncSession,
     *,
+    user_id: uuid.UUID,
     slug: str | list[str],
     name: str,
     feed_url: str | None = None,
@@ -41,6 +44,7 @@ async def insert_publication(
         insert(Publication)
         .values(
             id=publication_id,
+            user_id=user_id,
             slug=_normalize_publication_slug(slug),
             name=name,
             feed_url=feed_url,
@@ -53,21 +57,23 @@ async def insert_publication(
 async def upsert_publication(
     session: AsyncSession,
     *,
+    user_id: uuid.UUID,
     slug: str | list[str],
     name: str,
     feed_url: str | None = None,
     homepage: str | None = None,
 ) -> uuid.UUID:
-    """Insert or update a publication without requiring a slug unique constraint."""
+    """Insert or update a publication scoped to user_id."""
     del homepage  # The current publication model does not expose a homepage column.
 
     normalized = _normalize_publication_slug(slug)
-    existing = await get_publication_by_feed_url(session, feed_url) if feed_url else None
+    existing = await get_publication_by_feed_url(session, feed_url, user_id=user_id) if feed_url else None
     if existing is None:
-        existing = await get_publication_by_slug(session, normalized)
+        existing = await get_publication_by_slug(session, normalized, user_id=user_id)
     if existing is None:
         return await insert_publication(
             session,
+            user_id=user_id,
             slug=normalized,
             name=name,
             feed_url=feed_url,
@@ -82,27 +88,48 @@ async def upsert_publication(
 async def get_publication_by_slug(
     session: AsyncSession,
     slug: str | list[str],
+    *,
+    user_id: uuid.UUID | None = None,
 ) -> Publication | None:
     normalized = _normalize_publication_slug(slug)
     stmt = select(Publication).where(Publication.slug.contains(normalized))
+    if user_id is not None:
+        stmt = stmt.where(Publication.user_id == user_id)
     return (await session.execute(stmt)).scalar_one_or_none()
 
 async def get_publication_by_feed_url(
     session: AsyncSession,
     feed_url: str,
+    *,
+    user_id: uuid.UUID | None = None,
 ) -> Publication | None:
     normalized = feed_url.strip()
     if not normalized:
         return None
     stmt = select(Publication).where(Publication.feed_url == normalized)
+    if user_id is not None:
+        stmt = stmt.where(Publication.user_id == user_id)
     return (await session.execute(stmt)).scalar_one_or_none()
 
-async def get_existing_canonical_ids(session: AsyncSession, canonical_ids: list[str]) -> set[str]:
+async def get_existing_canonical_ids(
+    session: AsyncSession,
+    canonical_ids: list[str],
+    *,
+    user_id: uuid.UUID | None = None,
+) -> set[str]:
     stmt = select(Article.canonical_id).where(Article.canonical_id.in_(canonical_ids))
+    if user_id is not None:
+        stmt = stmt.where(Article.user_id == user_id)
     return set((await session.execute(stmt)).scalars())
 
-async def list_publications(session: AsyncSession) -> list[Publication]:
+async def list_publications(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID | None = None,
+) -> list[Publication]:
     stmt = select(Publication)
+    if user_id is not None:
+        stmt = stmt.where(Publication.user_id == user_id)
     return list((await session.execute(stmt)).scalars())
 
 
@@ -111,6 +138,7 @@ async def list_articles(
     *,
     topic: str | None = None,
     limit: int = 20,
+    user_id: uuid.UUID | None = None,
 ) -> list[dict[str, object]]:
     """List stored articles, optionally filtered by topic/keyword across title and text."""
     bounded_limit = max(1, min(limit, 50))
@@ -127,6 +155,8 @@ async def list_articles(
         .order_by(Article.published_at.desc())
         .limit(bounded_limit)
     )
+    if user_id is not None:
+        stmt = stmt.where(Article.user_id == user_id)
     cleaned_topic = (topic or "").strip()
     if cleaned_topic:
         pattern = f"%{cleaned_topic}%"
@@ -158,6 +188,7 @@ async def list_articles(
 async def upsert_article(
         session: AsyncSession,
         *,
+        user_id: uuid.UUID,
         canonical_id: str,
         publication_id: uuid.UUID,
         url: str,
@@ -171,6 +202,7 @@ async def upsert_article(
         insert(Article)
         .values(
             id = uuid.uuid4(),
+            user_id = user_id,
             canonical_id = canonical_id,
             publication_id = publication_id,
             url = url,
@@ -181,7 +213,7 @@ async def upsert_article(
             text = text,
         )
         .on_conflict_do_update(
-            index_elements= [Article.canonical_id],
+            index_elements= [Article.user_id, Article.canonical_id],
             set_ = {
                 "title": title,
                 "author": author,
@@ -197,8 +229,15 @@ async def upsert_article(
     return (await session.execute(stmt)).scalar_one()
 
 
-async def get_article_by_canonical_id(session: AsyncSession, canonical_id: str) -> Article | None:
+async def get_article_by_canonical_id(
+    session: AsyncSession,
+    canonical_id: str,
+    *,
+    user_id: uuid.UUID | None = None,
+) -> Article | None:
     stmt = select(Article).where(Article.canonical_id == canonical_id)
+    if user_id is not None:
+        stmt = stmt.where(Article.user_id == user_id)
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
@@ -236,6 +275,7 @@ async def upsert_passages(
 ) -> int:
     """Insert new passages or update existing ones on (article_id, chunk_index) conflict."""
     if not passages:
+        await invalidate_passages(session, article_id=article_id)
         return 0
 
     rows = [
@@ -256,9 +296,22 @@ async def upsert_passages(
             "text": stmt.excluded.text,
             "embedding": stmt.excluded.embedding,
             "tsv": stmt.excluded.tsv,
+            "valid_from": func.now(),
+            "valid_to": None,
         },
     )
     await session.execute(stmt)
+
+    # Soft-invalidate trailing chunks if the updated article produced fewer chunks.
+    await session.execute(
+        update(Passage)
+        .where(
+            Passage.article_id == article_id,
+            Passage.chunk_index >= len(passages),
+            Passage.valid_to.is_(None),
+        )
+        .values(valid_to=func.now())
+    )
     return len(rows)
 
 
@@ -299,7 +352,11 @@ def _build_or_tsquery_text(query: str) -> str:
 
 
 async def search_passages_bm25(
-        session: AsyncSession, query: str, limit: int
+        session: AsyncSession,
+        query: str,
+        limit: int,
+        *,
+        user_id: uuid.UUID | None = None,
 ) -> list[dict[str,object]]:
     document = func.to_tsvector("english", Article.title).op("||")(
         func.coalesce(Passage.tsv, func.to_tsvector("english", Passage.text))
@@ -322,6 +379,8 @@ async def search_passages_bm25(
             .order_by(rank.desc())
             .limit(limit)
         )
+        if user_id is not None:
+            stmt = stmt.where(Article.user_id == user_id)
         return (await session.execute(stmt)).all()
 
     rows = await _run(func.websearch_to_tsquery("english", query))
@@ -343,52 +402,82 @@ async def search_passages_bm25(
         for row in rows
     ]
 
-async def search_passags_dense(
-        session: AsyncSession , query_embedding: list[float], limit: int
-) -> list[dict[str,object]]:
+async def search_passages_dense(
+    session: AsyncSession,
+    query_embedding: list[float],
+    limit: int,
+    *,
+    user_id: uuid.UUID | None = None,
+) -> list[dict[str, object]]:
+    distance = Passage.embedding.cosine_distance(query_embedding)
     stmt = (
         select(
             Passage.id,
             Passage.text,
-            Passage.embedding,
             Article.title,
             Article.author,
             Article.url,
             Article.published_at,
+            distance.label("distance"),
         )
         .join(Article, Article.id == Passage.article_id)
         .where(Passage.valid_to.is_(None), Passage.embedding.is_not(None))
-        .limit(max(limit * 10, 100))
+        .order_by(distance.asc())
+        .limit(limit)
     )
+    if user_id is not None:
+        stmt = stmt.where(Article.user_id == user_id)
 
     rows = (await session.execute(stmt)).all()
-
-    query_norm = sum(value * value for value in query_embedding) ** 0.5
-    ranked: list[dict[str, object]] = []
-    for row in rows:
-        embedding = list(row.embedding or [])
-        if len(embedding) != len(query_embedding):
-            continue
-        vector_norm = sum(value * value for value in embedding) ** 0.5
-        if query_norm == 0.0 or vector_norm == 0.0:
-            similarity = 0.0
-        else:
-            similarity = sum(a * b for a, b in zip(query_embedding, embedding)) / (query_norm * vector_norm)
-        ranked.append({
+    return [
+        {
             "passage_id": str(row.id),
             "text": row.text,
             "title": row.title,
             "author": row.author,
             "url": row.url,
             "published_at": row.published_at.isoformat(),
-            "rank": similarity,
-        })
+            "rank": 1.0 - float(row.distance),
+        }
+        for row in rows
+    ]
 
-    ranked.sort(key=lambda item: -float(item["rank"]))
-    return ranked[:limit]
 
-async def create_chat_session(session: AsyncSession, user_id: str) -> ChatSession:
-    chat_session = ChatSession(user_id=user_id)
+search_passags_dense = search_passages_dense
+
+async def create_user(
+    session: AsyncSession,
+    *,
+    email: str,
+    username: str,
+    password_hash: str,
+) -> User:
+    user = User(
+        email=email.strip().lower(),
+        username=username.strip(),
+        password_hash=password_hash,
+    )
+    session.add(user)
+    await session.flush()
+    return user
+
+
+async def get_user_by_email(session: AsyncSession, email: str) -> User | None:
+    stmt = select(User).where(User.email == email.strip().lower())
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def get_user_by_id(session: AsyncSession, user_id: uuid.UUID) -> User | None:
+    stmt = select(User).where(User.id == user_id)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def create_chat_session(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    title: str = "New chat",
+) -> ChatSession:
+    chat_session = ChatSession(user_id=user_id, title=title[:255] or "New chat")
     session.add(chat_session)
     await session.flush()
     return chat_session
@@ -397,13 +486,136 @@ async def create_chat_session(session: AsyncSession, user_id: str) -> ChatSessio
 async def get_chat_session(
     session: AsyncSession,
     session_id: uuid.UUID,
-    user_id: str,
+    user_id: uuid.UUID,
 ) -> ChatSession | None:
     stmt = select(ChatSession).where(
         ChatSession.id == session_id,
         ChatSession.user_id == user_id,
     )
     return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def list_user_sessions(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    limit: int = 50,
+) -> list[ChatSession]:
+    bounded = max(1, min(limit, 100))
+    stmt = (
+        select(ChatSession)
+        .where(ChatSession.user_id == user_id)
+        .order_by(ChatSession.updated_at.desc(), ChatSession.created_at.desc())
+        .limit(bounded)
+    )
+    return list((await session.execute(stmt)).scalars())
+
+
+async def update_chat_session_title(
+    session: AsyncSession,
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+    title: str,
+) -> bool:
+    stmt = (
+        update(ChatSession)
+        .where(ChatSession.id == session_id, ChatSession.user_id == user_id)
+        .values(title=title[:255] or "New chat", updated_at=ist_now())
+    )
+    result = await session.execute(stmt)
+    return bool(getattr(result, "rowcount", 0))
+
+
+async def touch_chat_session(
+    session: AsyncSession,
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> None:
+    stmt = (
+        update(ChatSession)
+        .where(ChatSession.id == session_id, ChatSession.user_id == user_id)
+        .values(updated_at=ist_now())
+    )
+    await session.execute(stmt)
+
+
+async def update_chat_session_summary(
+    session: AsyncSession,
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+    *,
+    summary: str,
+    summarized_message_count: int,
+) -> None:
+    stmt = (
+        update(ChatSession)
+        .where(ChatSession.id == session_id, ChatSession.user_id == user_id)
+        .values(
+            summary=summary,
+            summarized_message_count=summarized_message_count,
+            updated_at=ist_now(),
+        )
+    )
+    await session.execute(stmt)
+
+
+async def delete_chat_session(
+    session: AsyncSession,
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> bool:
+    """Delete a user-owned chat session and its messages safely regardless of DB cascade rules."""
+    existing = await get_chat_session(session, session_id, user_id)
+    if existing is None:
+        return False
+
+    await session.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
+    result = await session.execute(
+        delete(ChatSession).where(
+            ChatSession.id == session_id,
+            ChatSession.user_id == user_id,
+        )
+    )
+    return bool(getattr(result, "rowcount", 0))
+
+
+async def delete_publication(
+    session: AsyncSession,
+    publication_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> bool:
+    """Delete a user-owned publication along with its articles and passages."""
+    existing = (
+        await session.execute(
+            select(Publication.id).where(
+                Publication.id == publication_id,
+                Publication.user_id == user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        return False
+
+    article_ids = list(
+        (
+            await session.execute(
+                select(Article.id).where(
+                    Article.publication_id == publication_id,
+                    Article.user_id == user_id,
+                )
+            )
+        ).scalars()
+    )
+    if article_ids:
+        await session.execute(delete(Passage).where(Passage.article_id.in_(article_ids)))
+        await session.execute(delete(Article).where(Article.id.in_(article_ids)))
+
+    result = await session.execute(
+        delete(Publication).where(
+            Publication.id == publication_id,
+            Publication.user_id == user_id,
+        )
+    )
+    return bool(getattr(result, "rowcount", 0))
 
 
 async def get_chat_history(
@@ -418,6 +630,41 @@ async def get_chat_history(
     return list((await session.execute(stmt)).scalars())
 
 
+async def get_sources_for_passage_ids(
+    session: AsyncSession,
+    passage_ids: list[str],
+) -> dict[str, dict[str, str]]:
+    """Resolve passage UUID strings to their parent article title and URL."""
+    parsed_ids: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    for raw_id in passage_ids:
+        try:
+            pid = uuid.UUID(str(raw_id))
+        except (ValueError, TypeError):
+            continue
+        if pid not in seen:
+            seen.add(pid)
+            parsed_ids.append(pid)
+
+    if not parsed_ids:
+        return {}
+
+    stmt = (
+        select(Passage.id, Article.title, Article.url)
+        .join(Article, Article.id == Passage.article_id)
+        .where(Passage.id.in_(parsed_ids))
+    )
+    rows = (await session.execute(stmt)).all()
+    return {
+        str(row.id): {
+            "passage_id": str(row.id),
+            "title": str(row.title),
+            "url": str(row.url),
+        }
+        for row in rows
+    }
+
+
 async def add_chat_message(
     session: AsyncSession,
     *,
@@ -426,6 +673,7 @@ async def add_chat_message(
     content: str,
     retrieved_doc: list[str] | None = None,
     latency_ms: float | None = None,
+    trace_id: str | None = None,
 ) -> ChatMessage:
     message = ChatMessage(
         session_id=chat_session_id,
@@ -433,6 +681,7 @@ async def add_chat_message(
         content=content,
         retrieved_doc=retrieved_doc,
         latency_ms=latency_ms,
+        trace_id=trace_id,
     )
     session.add(message)
     await session.flush()

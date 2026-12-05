@@ -69,7 +69,7 @@ async def ingest_article(ctx: inngest.Context) -> dict[str,object]:
 
     async def _check_content_change() -> dict[str, object]:
         async with get_session() as session:
-            existing = await get_article_by_canonical_id(session,payload.canonical_id)
+            existing = await get_article_by_canonical_id(session, payload.canonical_id, user_id=payload.user_id)
             if existing is None:
                 return {"is_new": True, "changed": True, "article_id": None}
             if existing.content_hash == str(parsed["content_hash"]):
@@ -81,6 +81,9 @@ async def ingest_article(ctx: inngest.Context) -> dict[str,object]:
             return {"is_new": False, "changed": True, "article_id": str(existing.id)}
 
     change_info = await ctx.step.run("check-content-change", _check_content_change)
+    if not change_info["changed"]:
+        logger.info("Article content unchanged, skipping | canonical_id={}", payload.canonical_id)
+        return {"article_id": str(change_info["article_id"]), "status": "unchanged", "passages": 0}
     is_update = not bool(change_info["is_new"])
 
     async def _chunk() -> list[str]:
@@ -90,6 +93,8 @@ async def ingest_article(ctx: inngest.Context) -> dict[str,object]:
             article_text,
             chunk_size=settings.chunk_size,
             chunk_overlap=settings.chunk_overlap_size,
+            title=str(parsed["title"]),
+            min_chunk_size=settings.min_chunk_size,
         )
         logger.success("Article chunked | canonical_id={} | chunk_count={}", payload.canonical_id, len(chunks))
         return chunks
@@ -116,6 +121,7 @@ async def ingest_article(ctx: inngest.Context) -> dict[str,object]:
             async with get_session() as session:
                 article_id = await upsert_article(
                     session, 
+                    user_id = payload.user_id,
                     canonical_id = payload.canonical_id,
                     publication_id = payload.publication_id,
                     url = str(pages["url"]),
@@ -132,7 +138,6 @@ async def ingest_article(ctx: inngest.Context) -> dict[str,object]:
 
 
                 if is_update:
-                    await invalidate_passages(session, article_id=article_id)
                     passage_count = await upsert_passages(
                         session,
                         article_id=article_id,

@@ -1,42 +1,37 @@
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from loguru import logger
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from src.config import get_settings
-from collections.abc import AsyncIterator
 
-from loguru import logger
-_engine =  None
+_engine = None
 _session_factory = None
 
-settings = get_settings()
 
 def init_engine() -> None:
-    """
-    Initializes the SQLAlchemy engine with the provided database URL.
-    """
-    db_url = settings.POSTGRES_HOST
+    """Initialize the SQLAlchemy async engine with configured DB settings."""
     global _engine, _session_factory
-    _engine = create_async_engine(db_url, echo=True)
+    settings = get_settings()
+    db_url = settings.postgres_host
+    _engine = create_async_engine(db_url, echo=settings.db_echo)
     _session_factory = async_sessionmaker(bind=_engine, expire_on_commit=False)
-    logger.info(f"Database engine initialized with URL: {db_url}")
+    logger.info("Database engine initialized | echo={}", settings.db_echo)
 
 
 async def close_engine() -> None:
-    """
-    Closes the SQLAlchemy engine.
-    """
-    global _engine
+    """Close the SQLAlchemy async engine."""
+    global _engine, _session_factory
     if _engine is not None:
         await _engine.dispose()
         _engine = None
+        _session_factory = None
 
 
 @asynccontextmanager
 async def get_session() -> AsyncIterator[AsyncSession]:
-    """
-    Provides a new SQLAlchemy session.
-    """
+    """Provide a new SQLAlchemy async session."""
     if _session_factory is None:
         raise RuntimeError("Session factory is not initialized. Call init_engine first.")
     async with _session_factory() as session:

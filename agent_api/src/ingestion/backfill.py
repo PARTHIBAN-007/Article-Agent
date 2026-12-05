@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
+import uuid
 import xml.etree.ElementTree as ET
 
 import httpx
@@ -82,11 +83,16 @@ async def _discover_feed(feed_url: str) -> list[dict[str, object]]:
 async def insert_publication(ctx: inngest.Context) -> dict[str, object]:
     logger.info(f"insert_publication triggered with event: {ctx.event}")
     payload = ctx.event.data
+    raw_user_id = payload.get("user_id")
+    if not raw_user_id:
+        raise ValueError("PublicationAdded event is missing user_id")
+    user_id = uuid.UUID(str(raw_user_id))
 
     async def _insert_publication() -> str:
         async with get_session() as session:
             publication_id = await upsert_publication(
                 session,
+                user_id=user_id,
                 slug=payload.get("slug") or payload["feed_url"],
                 name=payload.get("name") or payload["feed_url"],
                 feed_url=payload["feed_url"],
@@ -111,6 +117,7 @@ async def insert_publication(ctx: inngest.Context) -> dict[str, object]:
             data=ArticleDiscovered(
                 canonical_id=str(article["canonical_id"]),
                 publication_id=publication_id,
+                user_id=user_id,
                 url=str(article["url"]),
                 title=str(article["title"]),
                 published_at=datetime.fromisoformat(str(article["published_at"])),
